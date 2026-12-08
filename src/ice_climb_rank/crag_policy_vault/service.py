@@ -190,7 +190,8 @@ class CragPolicyVaultService:
 
         self._store.run_immediate(_seed)
 
-    def _build_melt_policy(self, doc: CragPolicyDocument) -> MeltRerankPolicy:
+    def build_melt_policy(self, doc: CragPolicyDocument) -> MeltRerankPolicy:
+        """Build the melt-rerank criteria object for a pinned policy document."""
         global_wins = tuple(
             parse_melt_window(win, fallback_id=f"global-melt-{idx + 1}")
             for idx, win in enumerate(doc.global_melt_blackout_windows)
@@ -203,6 +204,9 @@ class CragPolicyVaultService:
             global_blackout_windows=global_wins,
         )
 
+    # Backward-compatible private alias.
+    _build_melt_policy = build_melt_policy
+
     def _sync_downstream_caches(self, new_hash: str, doc: CragPolicyDocument) -> dict[str, int]:
         counts: dict[str, int] = {}
         if self._safety_ranker is not None:
@@ -211,7 +215,7 @@ class CragPolicyVaultService:
             )
         if self._melt_reranker is not None:
             counts["melt_age_rerank"] = self._melt_reranker.invalidate_cache(
-                new_hash, new_policy=self._build_melt_policy(doc)
+                new_hash, new_policy=self.build_melt_policy(doc)
             )
         if self._rank_logger is not None:
             counts["icefall_rank_log"] = self._rank_logger.invalidate_cache(new_hash)

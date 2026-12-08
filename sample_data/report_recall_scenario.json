@@ -1,0 +1,209 @@
+{
+  "scenario_id": "report-withdrawal-mixed-steep-20260118",
+  "title": "冰况报告撤回：混合陡壁凭独立读数保留，受污染冰段与晚到旧记录被 tombstone 拦截",
+  "guide_request": {
+    "guide_id": "GUIDE-CHEN-01",
+    "max_wi_grade": "WI6",
+    "style_preference": "ALPINE_ANY",
+    "freezing_level_m": 3700.0,
+    "climb_time_utc": "2026-01-18T03:00:00Z",
+    "top_k": 6,
+    "notes": "双桥沟凌晨出队；ST-GUANJING-07 冰况报告因传感器标定故障撤回，需由系统裁决旧分可用性"
+  },
+  "candidates": [
+    {
+      "pitch_id": "SQG-MIXED-FANG",
+      "name": "玄武岩冰牙混合线（已有向导独立读数）",
+      "crag_sector": "猎人峰下",
+      "wi_grade": "WI5",
+      "ice_style": "MIXED_ROCK_ICE",
+      "slope_bucket": "OVERHANG_MIXED_85P",
+      "ice_condition": "MIXED_DRY",
+      "aspect": "N",
+      "ice_thickness_cm": 41.0,
+      "ice_surface_temp_c": -10.4,
+      "slope_angle_deg": 88.0,
+      "elevation_m": 3680.0,
+      "candlestick_ratio": 0.14,
+      "delamination_risk": 0.11,
+      "ice_age_hours": 18.0,
+      "solar_melt_windows": []
+    },
+    {
+      "pitch_id": "SQG-ONLY-CONTAM",
+      "name": "观井站污染报告独有冰段",
+      "crag_sector": "观井沟",
+      "wi_grade": "WI4",
+      "ice_style": "PURE_ICE",
+      "slope_bucket": "STEEP_60_75",
+      "ice_condition": "BRITTLE_COLD",
+      "aspect": "N",
+      "ice_thickness_cm": 52.0,
+      "ice_surface_temp_c": -9.0,
+      "slope_angle_deg": 69.0,
+      "elevation_m": 3520.0,
+      "candlestick_ratio": 0.1,
+      "delamination_risk": 0.08,
+      "ice_age_hours": 12.0,
+      "solar_melt_windows": []
+    },
+    {
+      "pitch_id": "SQG-MIRROR-P1",
+      "name": "镜面壁左槽（目录基线线路，无报告覆盖）",
+      "crag_sector": "人参果坪",
+      "wi_grade": "WI3",
+      "ice_style": "PURE_ICE",
+      "slope_bucket": "GENTLE_45_60",
+      "ice_condition": "BRITTLE_COLD",
+      "aspect": "NW",
+      "ice_thickness_cm": 49.0,
+      "ice_surface_temp_c": -14.8,
+      "slope_angle_deg": 54.0,
+      "elevation_m": 3340.0,
+      "candlestick_ratio": 0.05,
+      "delamination_risk": 0.04,
+      "ice_age_hours": 22.0,
+      "solar_melt_windows": []
+    },
+    {
+      "pitch_id": "SQG-DRAGON-P1",
+      "name": "双桥沟龙之涎第一段（目录基线线路）",
+      "crag_sector": "龙之涎壁",
+      "wi_grade": "WI4",
+      "ice_style": "PURE_ICE",
+      "slope_bucket": "STEEP_60_75",
+      "ice_condition": "SOLID_BLUE",
+      "aspect": "N",
+      "ice_thickness_cm": 58.0,
+      "ice_surface_temp_c": -9.5,
+      "slope_angle_deg": 68.0,
+      "elevation_m": 3420.0,
+      "candlestick_ratio": 0.08,
+      "delamination_risk": 0.06,
+      "ice_age_hours": 14.0,
+      "solar_melt_windows": [
+        {"start": "2026-01-18T14:30:00+08:00", "end": "2026-01-18T16:00:00+08:00", "severity": "MODERATE"}
+      ]
+    },
+    {
+      "pitch_id": "SQG-FAULT-PROBE",
+      "name": "混入同批候选的故障读数探针冰段",
+      "crag_sector": "观井沟",
+      "wi_grade": "WI4",
+      "ice_style": "PURE_ICE",
+      "slope_bucket": "STEEP_60_75",
+      "ice_condition": "CANDLE_SHELL",
+      "aspect": "N",
+      "ice_thickness_cm": 999999.0,
+      "ice_surface_temp_c": 120.0,
+      "slope_angle_deg": 67.0,
+      "elevation_m": 3500.0,
+      "candlestick_ratio": 0.9,
+      "delamination_risk": 0.95,
+      "ice_age_hours": 1.0,
+      "solar_melt_windows": [],
+      "faulty_reading": true,
+      "reading_quality": "FAULTY",
+      "fault_note": "传感器卡死返回越界值，必须隔离且不得影响同批其他冰段概率"
+    }
+  ],
+  "reports": [
+    {
+      "report_id": "RPT-CONTAM-ST07-20260118",
+      "author": "ST-GUANJING-07",
+      "source": "automatic-ice-station-guanjing-07",
+      "submitted_at_utc": "2026-01-18T04:30:00Z",
+      "note": "观井07站冰况报告；事后确认厚度/温度通道标定漂移，安全分被污染",
+      "readings": [
+        {
+          "reading_id": "RD-CONTAM-FANG-1",
+          "pitch_id": "SQG-MIXED-FANG",
+          "source_id": "ST-GUANJING-07",
+          "received_at_utc": "2026-01-18T04:31:00Z",
+          "quality": "OK",
+          "features": {"ice_thickness_cm": 12.3, "ice_surface_temp_c": -2.1},
+          "safety_prob": 0.91,
+          "note": "污染批次给出的偏高旧分"
+        },
+        {
+          "reading_id": "RD-CONTAM-ONLY-1",
+          "pitch_id": "SQG-ONLY-CONTAM",
+          "source_id": "ST-GUANJING-07",
+          "received_at_utc": "2026-01-18T04:31:05Z",
+          "quality": "OK",
+          "features": {"ice_thickness_cm": 100048.0},
+          "safety_prob": 0.88
+        },
+        {
+          "reading_id": "RD-CONTAM-FAULT-1",
+          "pitch_id": "SQG-FAULT-PROBE",
+          "source_id": "ST-GUANJING-07",
+          "received_at_utc": "2026-01-18T04:31:10Z",
+          "quality": "FAULTY",
+          "faulty": true,
+          "safety_prob": 0.02
+        }
+      ]
+    },
+    {
+      "report_id": "RPT-INDEP-GUIDE-FANG-20260118",
+      "author": "GUIDE-CHEN-01",
+      "source": "manual-independent-reading",
+      "submitted_at_utc": "2026-01-18T05:10:00Z",
+      "note": "向导在玄武岩冰牙混合线的独立人工读数，与观井站无关",
+      "readings": [
+        {
+          "reading_id": "RD-INDEP-FANG-1",
+          "pitch_id": "SQG-MIXED-FANG",
+          "source_id": "GUIDE-CHEN-01-MANUAL",
+          "received_at_utc": "2026-01-18T05:12:00Z",
+          "observed_at_utc": "2026-01-18T05:05:00Z",
+          "quality": "OK",
+          "features": {"ice_thickness_cm": 41.0, "ice_surface_temp_c": -10.4, "slope_angle_deg": 88.0},
+          "safety_logit": 1.2,
+          "safety_prob": 0.86
+        }
+      ]
+    }
+  ],
+  "withdrawals": [
+    {
+      "report_id": "RPT-CONTAM-ST07-20260118",
+      "withdrawn_by": "CHIEF-GUIDE-WANG",
+      "reason": "station_calibration_fault_contaminated_safety_scores",
+      "withdrawn_at_utc": "2026-01-18T05:40:00Z"
+    }
+  ],
+  "late_records": [
+    {
+      "reading_id": "RD-LATE-ONLY-AFTER-WITHDRAW",
+      "report_id": "RPT-CONTAM-ST07-20260118",
+      "pitch_id": "SQG-ONLY-CONTAM",
+      "source_id": "ST-GUANJING-07",
+      "received_at_utc": "2026-01-18T07:15:00Z",
+      "quality": "OK",
+      "safety_prob": 0.93,
+      "note": "撤回后晚到的旧批次记录，必须被 tombstone 拦截"
+    },
+    {
+      "reading_id": "RD-LATE-FANG-AFTER-WITHDRAW",
+      "report_id": "RPT-CONTAM-ST07-20260118",
+      "pitch_id": "SQG-MIXED-FANG",
+      "source_id": "ST-GUANJING-07",
+      "received_at_utc": "2026-01-18T07:20:00Z",
+      "quality": "OK",
+      "safety_prob": 0.95,
+      "note": "晚到的污染旧分不得覆盖向导独立读数裁决"
+    }
+  ],
+  "expected_outcome": {
+    "final_schedule_must_include": ["SQG-MIXED-FANG", "SQG-MIRROR-P1", "SQG-DRAGON-P1"],
+    "safety_ranking_must_exclude": ["SQG-ONLY-CONTAM", "SQG-FAULT-PROBE"],
+    "mixed_steep_wall_verdict": "RANKABLE via RPT-INDEP-GUIDE-FANG-20260118 / RD-INDEP-FANG-1",
+    "contaminated_only_pitch_verdict": "REVOKED / ALL_OLD_SCORES_REVOKED_BY_REPORT_WITHDRAWAL",
+    "fault_probe_verdict": "QUARANTINED / FAULTY_READING_QUARANTINED",
+    "late_records_accepted": 0,
+    "late_record_reason_code": "LATE_RECORD_AFTER_WITHDRAWAL",
+    "version_pin_consistent": true
+  }
+}

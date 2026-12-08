@@ -25,6 +25,7 @@ from .icethick_welford_norm import (
 )
 from .melt_age_rerank import MeltAgeRerankService
 from .pitch_safety_ranker import PitchSafetyInput, PitchSafetyRankerService
+from .ice_report_recall import IceReportRecallService
 
 
 def _default_project_root() -> Path:
@@ -32,13 +33,14 @@ def _default_project_root() -> Path:
 
 
 class IceClimbPipeline:
-    """End-to-end orchestrator wiring all 8 independent ice-climbing ranking subpackages."""
+    """End-to-end orchestrator wiring all independent ice-climbing ranking subpackages."""
 
     def __init__(
         self,
         vault_db_path: str | Path | None = None,
         config_dir: str | Path | None = None,
         sample_dir: str | Path | None = None,
+        report_recall: IceReportRecallService | None = None,
     ) -> None:
         root = _default_project_root()
         self.config_dir = Path(config_dir or os.environ.get("ICE_CLIMB_CONFIG_DIR") or (root / "configs"))
@@ -68,10 +70,80 @@ class IceClimbPipeline:
             melt_reranker=self.melt_rerank,
             rank_logger=self.rank_log,
         )
+        # Ice-condition report withdrawal / old-score adjudication ledger shares
+        # the same WAL store so tombstones survive process restarts and are
+        # independent of policy version rollbacks.
+        self.report_recall = report_recall or IceReportRecallService(store=self.store)
         self.ndcg_eval = IceNdcgEvalService()
         self.baseline_snapshot: WelfordFeatureSnapshot | None = None
         if self.seed_pitches:
             self.baseline_snapshot = self._fit_welford_on_dicts(self.seed_pitches)
+
+    # Naming aliases for callers that refer to the governance ledger by another name.
+    @property
+    def report_vault(self) -> IceReportRecallService:
+        return self.report_recall
+
+    @property
+    def report_registry(self) -> IceReportRecallService:
+        return self.report_recall
+
+    @property
+    def report_service(self) -> IceReportRecallService:
+        return self.report_recall
+
+    @property
+    def ice_report_recall(self) -> IceReportRecallService:
+        return self.report_recall
+
+    # ------------------------------------------------- report governance facades
+    def submit_ice_report(self, report: dict[str, Any], *, on_duplicate: str = "error") -> Any:
+        return self.report_recall.submit_report(report, on_duplicate=on_duplicate)
+
+    def withdraw_ice_report(
+        self,
+        report_id: str,
+        *,
+        withdrawn_by: str = "chief-guide",
+        reason: str = "report_withdrawn",
+        withdrawn_at_utc: str | None = None,
+    ) -> Any:
+        return self.report_recall.withdraw_report(
+            report_id,
+            withdrawn_by=withdrawn_by,
+            reason=reason,
+            withdrawn_at_utc=withdrawn_at_utc,
+        )
+
+    def adjudicate_report_scores(
+        self, pitch_ids: Sequence[str] | None = None, *, as_of_utc: str | None = None
+    ) -> Any:
+        return self.report_recall.adjudicate(pitch_ids, as_of_utc=as_of_utc)
+
+    @staticmethod
+    def scenario_kwargs_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        """Extract report-scenario bundles from a rank input payload.
+
+        Accepts the canonical keys plus common aliases used by scenario files
+        and API clients.
+        """
+        reports = payload.get("reports")
+        if reports is None:
+            reports = payload.get("ice_reports") or payload.get("report_submissions")
+        withdrawals = payload.get("withdrawals")
+        if withdrawals is None:
+            withdrawals = payload.get("report_withdrawals") or payload.get("recalls")
+        late_records = payload.get("late_records")
+        if late_records is None:
+            late_records = payload.get("late_readings") or payload.get("delayed_records")
+        kwargs: dict[str, Any] = {}
+        if isinstance(reports, list) and reports:
+            kwargs["reports"] = reports
+        if isinstance(withdrawals, list) and withdrawals:
+            kwargs["withdrawals"] = withdrawals
+        if isinstance(late_records, list) and late_records:
+            kwargs["late_records"] = late_records
+        return kwargs
 
     def _load_json_optional(self, path: Path) -> dict[str, Any] | None:
         if not path.is_file():
@@ -100,13 +172,17 @@ class IceClimbPipeline:
         ctx: ClimberContext,
         raw_pitches: Sequence[dict[str, Any]],
         snapshot: WelfordFeatureSnapshot,
-    ) -> tuple[list[PitchSafetyInput], list[PitchEligibilityDecision]]:
+        verdicts: dict[str, Any] | None = None,
+    ) -> tuple[list[PitchSafetyInput], list[PitchEligibilityDecision], list[dict[str, Any]]]:
         safety_inputs: list[PitchSafetyInput] = []
         rejected: list[PitchEligibilityDecision] = []
+        governance_rows: list[dict[str, Any]] = []
+        verdicts = verdicts or {}
 
         for raw in raw_pitches:
+            pitch_id = str(raw["pitch_id"])
             spec = IcePitchSpec(
-                pitch_id=str(raw["pitch_id"]),
+                pitch_id=pitch_id,
                 wi_grade=str(raw.get("wi_grade", "WI4")),
                 ice_style=str(raw.get("ice_style", "PURE_ICE")),
                 elevation_m=float(raw.get("elevation_m", 3400.0)),
@@ -116,6 +192,22 @@ class IceClimbPipeline:
             elig = self.ctx_prep.evaluate_pitch_eligibility(ctx, spec)
             if not elig.eligible:
                 rejected.append(elig)
+
+            verdict = verdicts.get(pitch_id)
+            gov_blocked, gov_reason, gov_source = self.report_recall.gate_pitch(raw, verdict)
+            governance_rows.append(
+                {
+                    "pitch_id": pitch_id,
+                    "blocked": bool(gov_blocked),
+                    "reason_code": gov_reason,
+                    "source": gov_source,
+                    "adjudication_decision": getattr(verdict, "decision", "UNTRACKED"),
+                    "usable_reading_ids": list(getattr(verdict, "usable_reading_ids", ())),
+                    "revoked_reading_ids": list(getattr(verdict, "revoked_reading_ids", ())),
+                    "independent_source_ids": list(getattr(verdict, "independent_source_ids", ())),
+                }
+            )
+
             norm = self.welford_norm.transform_one(self._to_feature_record(raw), frozen=snapshot)
             windows = tuple(dict(w) for w in raw.get("solar_melt_windows", []))
             safety_inputs.append(
@@ -132,10 +224,34 @@ class IceClimbPipeline:
                     solar_melt_windows=windows,
                     normalized_features=norm,
                     eligibility=elig,
-                    valid=elig.eligible,
+                    # Governance/eligibility masks isolate tainted or faulty
+                    # candidates from the batch softmax so they cannot perturb
+                    # the safety probabilities of the other pitches.
+                    valid=bool(elig.eligible and not gov_blocked),
                 )
             )
-        return safety_inputs, rejected
+        return safety_inputs, rejected, governance_rows
+
+    def _welford_fit_pitches(
+        self,
+        raw_pitches: Sequence[dict[str, Any]],
+        verdicts: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Keep contaminated/faulty records out of the normalization baseline.
+
+        The frozen seed baseline is used by default; when a custom batch is fit
+        on the fly, records already quarantined by report governance or an
+        explicit fault marker must not shift the Welford statistics of the
+        healthy pitches.
+        """
+        clean: list[dict[str, Any]] = []
+        for raw in raw_pitches:
+            pitch_id = str(raw["pitch_id"])
+            verdict = verdicts.get(pitch_id)
+            blocked, _, _ = self.report_recall.gate_pitch(raw, verdict)
+            if not blocked:
+                clean.append(raw)
+        return clean or list(raw_pitches)
 
     def rank_pitches(
         self,
@@ -143,7 +259,25 @@ class IceClimbPipeline:
         candidates: Sequence[dict[str, Any]] | None = None,
         top_k_override: int | None = None,
         fit_custom_baseline: bool = False,
+        reports: Sequence[dict[str, Any]] | None = None,
+        withdrawals: Sequence[dict[str, Any]] | None = None,
+        late_records: Sequence[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        # Apply an optional ordered report scenario (submit -> withdraw -> late
+        # records) through the durable governance ledger before ranking.
+        report_scenario: dict[str, Any] | None = None
+        if reports or withdrawals or late_records:
+            report_scenario = self.report_recall.apply_scenario(
+                {
+                    "reports": list(reports or []),
+                    "withdrawals": list(withdrawals or []),
+                    "late_records": list(late_records or []),
+                }
+            )
+
+        # Pin ONE policy snapshot for the whole request: safety ranking and
+        # melt reranking must both judge with this exact version even if a
+        # concurrent publish/rollback swaps the active version mid-run.
         active = self.policy_vault.get_active_policy()
         policy = active.policy
         raw_pitches = list(candidates) if candidates is not None else list(self.seed_pitches)
@@ -167,13 +301,25 @@ class IceClimbPipeline:
         )
         ctx = self.ctx_prep.prepare_context(ctx_in)
 
+        pitch_ids = [str(raw["pitch_id"]) for raw in raw_pitches]
+        adjudication = self.report_recall.adjudicate(pitch_ids)
+        verdicts = {v.pitch_id: v for v in adjudication.verdicts}
+
         if fit_custom_baseline or self.baseline_snapshot is None:
-            snapshot = self._fit_welford_on_dicts(raw_pitches)
+            fit_pitches = self._welford_fit_pitches(raw_pitches, verdicts)
+            snapshot = self._fit_welford_on_dicts(fit_pitches)
         else:
             snapshot = self.baseline_snapshot
 
-        safety_inputs, rejected_elig = self._build_safety_inputs(ctx, raw_pitches, snapshot)
-        safety_res = self.safety_ranker.rank_queue(ctx, safety_inputs)
+        safety_inputs, rejected_elig, governance_rows = self._build_safety_inputs(
+            ctx, raw_pitches, snapshot, verdicts
+        )
+        safety_res = self.safety_ranker.rank_queue(
+            ctx,
+            safety_inputs,
+            config_hash=active.config_hash,
+            temperature=policy.temperature,
+        )
 
         div_policy = DiversityPolicySpec(
             top_k=ctx.top_k,
@@ -184,10 +330,21 @@ class IceClimbPipeline:
             condition_bucket_weights=policy.condition_bucket_weights,
         )
         div_res = self.div_mix.diversify(safety_res.ranked_items, policy=div_policy)
-        melt_res = self.melt_rerank.rerank(div_res.scattered_items, climb_time_utc=ctx.climb_time_utc)
+        pinned_melt_policy = self.policy_vault.build_melt_policy(policy)
+        melt_res = self.melt_rerank.rerank(
+            div_res.scattered_items,
+            climb_time_utc=ctx.climb_time_utc,
+            config_hash=active.config_hash,
+            policy=pinned_melt_policy,
+        )
 
         top_ids = [p.pitch_id for p in melt_res.surviving_pitches]
         excluded_ids = [e.pitch_id for e in melt_res.excluded_pitches]
+        governance_blocked_ids = [row["pitch_id"] for row in governance_rows if row["blocked"]]
+        pin_consistent = (
+            safety_res.config_hash == active.config_hash
+            and melt_res.config_hash == active.config_hash
+        )
         journal_entry = self.rank_log.append_decision(
             guide_id=ctx.guide_id,
             policy_version=active.version,
@@ -198,16 +355,29 @@ class IceClimbPipeline:
                 "status_code": melt_res.status_code,
                 "conserved_count": div_res.conserved_count,
                 "rejected_eligibility": len(rejected_elig),
+                "version_pin_consistent": pin_consistent,
+                "governance_blocked_pitch_ids": governance_blocked_ids,
+                "report_adjudication_summary": adjudication.summary(),
             },
         )
         return {
             "policy_version": active.version,
             "config_hash": active.config_hash,
+            "version_pin": {
+                "policy_version": active.version,
+                "config_hash": active.config_hash,
+                "safety_config_hash": safety_res.config_hash,
+                "melt_config_hash": melt_res.config_hash,
+                "consistent": pin_consistent,
+            },
             "degraded": active.degraded,
             "fallback_reason": active.fallback_reason,
             "guide_context": ctx.to_dict(),
             "welford_zero_variance_features": list(snapshot.zero_variance_features),
             "eligibility_rejected": [r.to_dict() for r in rejected_elig],
+            "report_governance": adjudication.to_dict(),
+            "governance_decisions": governance_rows,
+            **({"report_scenario": report_scenario} if report_scenario is not None else {}),
             "safety_ranking": safety_res.to_dict(),
             "diversity_scatter": div_res.to_dict(),
             "melt_rerank": melt_res.to_dict(),

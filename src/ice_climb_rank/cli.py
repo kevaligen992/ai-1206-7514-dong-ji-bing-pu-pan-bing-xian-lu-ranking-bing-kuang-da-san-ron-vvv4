@@ -42,6 +42,14 @@ def _build_parser() -> argparse.ArgumentParser:
     eval_p = sub.add_parser("eval", help="Evaluate offline NDCG@k, MRR, and Recall@k")
     eval_p.add_argument("--eval-file", default=None, help="Optional JSON file with eval queries")
     eval_p.add_argument("--k", type=int, default=None)
+
+    report_p = sub.add_parser("report", help="Submit, withdraw, list, or adjudicate ice-condition reports")
+    report_p.add_argument("action", choices=["submit", "withdraw", "list", "adjudicate"])
+    report_p.add_argument("--file", default=None, help="JSON file with a report, {report}, or {reports: [...]}")
+    report_p.add_argument("--report-id", default=None, help="Report id for withdraw/adjudicate scoping")
+    report_p.add_argument("--pitch-ids", default=None, help="Comma-separated pitch ids for adjudicate")
+    report_p.add_argument("--actor", default="cli-guide")
+    report_p.add_argument("--reason", default="cli_report_withdrawal")
     return parser
 
 
@@ -63,7 +71,72 @@ def _handle_rerank(pipe: IceClimbPipeline, args: argparse.Namespace) -> dict[str
         if "candidates" in payload:
             candidates = list(payload["candidates"])
             fit_custom = True
+        scenario_kwargs = IceClimbPipeline.scenario_kwargs_from_payload(payload)
+        return pipe.rank_pitches(
+            guide_req,
+            candidates=candidates,
+            fit_custom_baseline=fit_custom,
+            **scenario_kwargs,
+        )
     return pipe.rank_pitches(guide_req, candidates=candidates, fit_custom_baseline=fit_custom)
+
+
+def _handle_report(pipe: IceClimbPipeline, args: argparse.Namespace) -> dict[str, Any]:
+    registry = pipe.report_recall
+    if args.action == "submit":
+        if not args.file:
+            raise ValueError("report submit requires --file <report.json>")
+        payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and isinstance(payload.get("reports"), list):
+            submitted = [
+                registry.submit_report(item, on_duplicate="skip").to_dict()
+                for item in payload["reports"]
+            ]
+        elif isinstance(payload, dict) and isinstance(payload.get("report"), dict):
+            submitted = [registry.submit_report(payload["report"], on_duplicate="skip").to_dict()]
+        else:
+            submitted = [registry.submit_report(payload, on_duplicate="skip").to_dict()]
+        pitch_ids = payload.get("pitch_ids") if isinstance(payload, dict) else None
+        adjudication = registry.adjudicate(list(pitch_ids) if pitch_ids else None)
+        return {
+            "action": "submit",
+            "submitted_reports": submitted,
+            "adjudication": adjudication.to_dict(),
+            "stats": registry.stats(),
+        }
+
+    if args.action == "withdraw":
+        if not args.report_id:
+            raise ValueError("report withdraw requires --report-id")
+        receipt = registry.withdraw_report(
+            args.report_id,
+            withdrawn_by=args.actor,
+            reason=args.reason,
+        )
+        return {
+            "action": "withdraw",
+            "receipt": receipt.to_dict(),
+            "adjudication": registry.adjudicate(list(receipt.affected_pitch_ids)).to_dict(),
+            "tombstones": registry.list_tombstones(report_id=args.report_id),
+            "rejected_records": registry.list_rejected_records(),
+            "stats": registry.stats(),
+        }
+
+    if args.action == "adjudicate":
+        pitch_ids = (
+            [pid.strip() for pid in args.pitch_ids.split(",") if pid.strip()]
+            if args.pitch_ids
+            else None
+        )
+        return {"action": "adjudicate", "adjudication": registry.adjudicate(pitch_ids).to_dict()}
+
+    return {
+        "action": "list",
+        "reports": [report.to_dict() for report in registry.list_reports()],
+        "tombstones": registry.list_tombstones(),
+        "rejected_records": registry.list_rejected_records(),
+        "stats": registry.stats(),
+    }
 
 
 def _handle_policy(pipe: IceClimbPipeline, args: argparse.Namespace) -> dict[str, Any]:
@@ -119,6 +192,8 @@ def run_cli(argv: Sequence[str] | None = None) -> tuple[int, dict[str, Any]]:
             return 0, _handle_policy(pipe, args)
         if args.command == "eval":
             return 0, _handle_eval(pipe, args)
+        if args.command == "report":
+            return 0, _handle_report(pipe, args)
         return 2, {"error_code": "UNKNOWN_COMMAND", "error": f"Unknown command {args.command}"}
     except Exception as exc:
         return 1, {

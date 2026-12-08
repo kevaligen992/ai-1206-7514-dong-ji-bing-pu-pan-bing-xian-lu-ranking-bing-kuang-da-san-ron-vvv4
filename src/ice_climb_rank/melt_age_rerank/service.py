@@ -106,14 +106,18 @@ class MeltAgeRerankService:
         }
 
     def _find_matching_window(
-        self, pitch: PitchRankItem, climb_dt_utc: datetime
+        self,
+        pitch: PitchRankItem,
+        climb_dt_utc: datetime,
+        policy: MeltRerankPolicy | None = None,
     ) -> MeltWindowUtc | None:
+        active_policy = policy or self._policy
         for idx, raw_win in enumerate(pitch.solar_melt_windows):
             win = parse_melt_window(raw_win, fallback_id=f"{pitch.pitch_id}-win-{idx + 1}")
             if is_in_half_open_window(climb_dt_utc, win.start_utc, win.end_utc):
                 return win
         pitch_aspect = pitch.aspect.upper()
-        for gwin in self._policy.global_blackout_windows:
+        for gwin in active_policy.global_blackout_windows:
             if gwin.affected_aspects and pitch_aspect not in gwin.affected_aspects:
                 continue
             if is_in_half_open_window(climb_dt_utc, gwin.start_utc, gwin.end_utc):
@@ -121,8 +125,14 @@ class MeltAgeRerankService:
         return None
 
     def _build_cache_key(
-        self, climb_dt_utc: datetime, items: Sequence[ScatteredPitchItem | PitchRankItem]
+        self,
+        climb_dt_utc: datetime,
+        items: Sequence[ScatteredPitchItem | PitchRankItem],
+        config_hash: str | None = None,
+        policy: MeltRerankPolicy | None = None,
     ) -> str:
+        eff_hash = config_hash or self._config_hash
+        eff_policy = policy or self._policy
         item_sigs = []
         for entry in items:
             pitch = entry.pitch if isinstance(entry, ScatteredPitchItem) else entry
@@ -138,22 +148,34 @@ class MeltAgeRerankService:
                 }
             )
         payload = {
-            "config_hash": self._config_hash,
+            "config_hash": eff_hash,
             "climb_time_utc": climb_dt_utc.isoformat(),
-            "half_life": self._policy.freshness_half_life_hours,
+            "half_life": eff_policy.freshness_half_life_hours,
+            "rerank_weights": {
+                "safety_prob": eff_policy.safety_prob_weight,
+                "freshness": eff_policy.freshness_weight,
+                "delamination_penalty": eff_policy.delamination_penalty,
+            },
+            "global_blackout": [w.to_dict() for w in eff_policy.global_blackout_windows],
             "items": item_sigs,
         }
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
-        return f"{self._config_hash}:{digest}"
+        return f"{eff_hash}:{digest}"
 
     def rerank(
         self,
         items: Sequence[ScatteredPitchItem | PitchRankItem],
         climb_time_utc: str | datetime,
         use_cache: bool = True,
+        config_hash: str | None = None,
+        policy: MeltRerankPolicy | None = None,
     ) -> MeltRerankResult:
         climb_dt = to_utc_datetime(climb_time_utc)
-        cache_key = self._build_cache_key(climb_dt, items)
+        eff_hash = config_hash or self._config_hash
+        eff_policy = policy or self._policy
+        cache_key = self._build_cache_key(
+            climb_dt, items, config_hash=eff_hash, policy=eff_policy
+        )
         if use_cache and cache_key in self._cache:
             cached = self._cache[cache_key]
             return MeltRerankResult(
@@ -173,7 +195,7 @@ class MeltAgeRerankService:
             scatter_pos = (
                 entry.scatter_position if isinstance(entry, ScatteredPitchItem) else idx + 1
             )
-            matched = self._find_matching_window(pitch, climb_dt)
+            matched = self._find_matching_window(pitch, climb_dt, eff_policy)
             if matched is not None:
                 excluded.append(
                     ExcludedMeltPitch(
@@ -185,13 +207,13 @@ class MeltAgeRerankService:
                 )
                 continue
             decay = compute_freshness_decay(
-                pitch.ice_age_hours, self._policy.freshness_half_life_hours
+                pitch.ice_age_hours, eff_policy.freshness_half_life_hours
             )
             diversity_tie_bonus = max(0.0, 0.05 * (1.0 - (scatter_pos - 1) / max(1, len(items))))
             score = (
-                self._policy.safety_prob_weight * pitch.safety_prob
-                + self._policy.freshness_weight * decay
-                - self._policy.delamination_penalty * pitch.delamination_risk
+                eff_policy.safety_prob_weight * pitch.safety_prob
+                + eff_policy.freshness_weight * decay
+                - eff_policy.delamination_penalty * pitch.delamination_risk
                 + diversity_tie_bonus
             )
             scored.append((score, scatter_pos, pitch, decay))
@@ -217,7 +239,7 @@ class MeltAgeRerankService:
         status_code = "ALL_EXCLUDED_MELT_HAZARD" if not surviving else "OK"
         result = MeltRerankResult(
             climb_time_utc=climb_dt.isoformat().replace("+00:00", "Z"),
-            config_hash=self._config_hash,
+            config_hash=eff_hash,
             cache_hit=False,
             status_code=status_code,
             surviving_pitches=surviving,
